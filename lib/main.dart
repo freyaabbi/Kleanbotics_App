@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'data/session.dart';
 import 'login_page.dart';
 import 'splash_page.dart';
 
-void main() {
-  // Needed before any plugin (sqflite) is touched during startup.
+Future<void> main() async {
+  // Needed before any plugin (sqflite / shared_preferences) is touched.
   WidgetsFlutterBinding.ensureInitialized();
+  // Load the persisted login session before the first frame so the splash can
+  // restore the user's place.
+  await Session.instance.init();
   runApp(const KleanboticsApp());
 }
 

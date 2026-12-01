@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'data/robot_connection.dart';
+import 'data/session.dart';
+import 'logout_button.dart';
+import 'main.dart' show LandingPage;
 import 'performance_page.dart';
 
 class RobotControlPage extends StatefulWidget {
@@ -24,24 +27,52 @@ class RobotControlPage extends StatefulWidget {
 class _RobotControlPageState extends State<RobotControlPage> {
   final _service = RobotConnection.instance;
 
-  bool _paused = false;
-  double _speed = 0.72;
+  /// Power state driven by the START / STOP buttons. Off by default, so the
+  /// motors stay stopped until the user explicitly powers on.
+  bool _powerOn = false;
+
+  /// Whether the user has chosen a speed since the last START. The motors only
+  /// run once a speed is selected, so each power-on forces a fresh choice.
+  bool _speedSelected = false;
+
+  double _speedPercent = 0; // PWM/speed percentage, 0–100
   int _speedMode = 1; // 0 = Eco, 1 = Normal, 2 = Max
   String _direction = 'FORWARD';
   bool _obstacleOn = true;
 
-  static const _presets = [0.40, 0.72, 1.10];
+  // Speed presets as percentages.
+  static const _presets = [30.0, 60.0, 100.0];
+
+  /// Speed may only be adjusted while powered on. Disabled by default and
+  /// whenever the motors are stopped.
+  bool get _speedEnabled => _powerOn;
 
   @override
   void initState() {
     super.initState();
     _service.linkState.addListener(_onServiceChanged);
     _service.telemetry.addListener(_onServiceChanged);
+    // Remember this as the session's place so a restart/reload reopens it.
+    Session.instance.saveRoute(
+      AppRoute.control,
+      robotName: widget.robotName,
+      robotAddress: widget.deviceAddress,
+    );
     // If the link dropped between screens, try to re-open it quietly.
     final addr = widget.deviceAddress;
     if (addr != null && !_service.isConnected) {
       _service.connect(addr, name: widget.robotName);
     }
+  }
+
+  Future<void> _logout() async {
+    await _service.disconnect();
+    await Session.instance.logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LandingPage()),
+      (route) => false,
+    );
   }
 
   @override
@@ -58,44 +89,60 @@ class _RobotControlPageState extends State<RobotControlPage> {
   RobotTelemetry get _t => _service.telemetry.value;
   bool get _connected => _service.linkState.value == RobotLinkState.connected;
 
-  /// "Cleaning · Row 3 of 6", using live telemetry where the robot reports it
-  /// and falling back to the local pause state / "—" otherwise.
+  /// The real-time motor status, derived from the local power state and live
+  /// telemetry. Reflects STOP immediately (power off => "Stopped") rather than
+  /// waiting for the robot to report back.
   String get _statusLine {
-    final state = _t.updatedAt != null
-        ? (_t.cleaning ? 'Cleaning' : 'Paused')
-        : (_paused ? 'Paused' : 'Cleaning');
+    if (!_powerOn) return 'Stopped';
+    if (_t.obstacleDetected) return 'Obstacle Detected';
+    if (_t.rain) return 'Rain — paused';
+    if (!_speedSelected) return 'Ready — select speed';
     if (_t.currentRow != null && _t.totalRows != null) {
-      return '$state · Row ${_t.currentRow} of ${_t.totalRows}';
+      return 'Cleaning · Row ${_t.currentRow} of ${_t.totalRows}';
     }
-    return state;
+    return 'Cleaning';
   }
 
   String _range(double? m) => m != null ? '${m.toStringAsFixed(1)} m' : '—';
 
-  void _togglePause() {
-    setState(() => _paused = !_paused);
-    if (_paused) {
-      _service.pause();
+  /// START = Power ON, STOP = Power OFF. Each power change clears the selected
+  /// speed so the user must choose one again before the motors will run.
+  void _setPower(bool on) {
+    if (_powerOn == on) return;
+    setState(() {
+      _powerOn = on;
+      _speedSelected = false;
+      _speedPercent = 0;
+      _speedMode = -1;
+    });
+    if (on) {
+      _service.powerOn();
+      // Hold the motors at 0 until the user picks a speed, so a fresh START
+      // never resumes at a stale value.
+      _service.setSpeed(0);
     } else {
-      _service.resume();
+      _service.powerOff();
     }
   }
 
   void _setMode(int mode) {
+    if (!_speedEnabled) return;
     setState(() {
       _speedMode = mode;
-      _speed = _presets[mode];
+      _speedPercent = _presets[mode];
+      _speedSelected = true;
     });
-    _service.setSpeed(_speed);
+    _service.setSpeed(_speedPercent);
     _service.setMode(const ['ECO', 'NORMAL', 'MAX'][mode]);
   }
 
   void _onSpeedChanged(double value) {
     setState(() {
-      _speed = value;
-      if (value <= 0.55) {
+      _speedPercent = value;
+      _speedSelected = true;
+      if (value <= 45) {
         _speedMode = 0;
-      } else if (value <= 0.9) {
+      } else if (value <= 80) {
         _speedMode = 1;
       } else {
         _speedMode = 2;
@@ -208,6 +255,8 @@ class _RobotControlPageState extends State<RobotControlPage> {
                   : 'Battery —',
               style: const TextStyle(fontSize: 13, color: AppColors.body),
             ),
+            const SizedBox(height: 8),
+            LogoutButton(onLogout: _logout),
           ],
         ),
       ],
@@ -221,118 +270,179 @@ class _RobotControlPageState extends State<RobotControlPage> {
         color: AppColors.heroBg,
         borderRadius: BorderRadius.circular(18),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'STATUS',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1,
-                    color: AppColors.heroAccent,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _statusLine,
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
+          const Text(
+            'STATUS',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1,
+              color: AppColors.heroAccent,
             ),
           ),
-          const SizedBox(width: 12),
-          GestureDetector(
-            onTap: _togglePause,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                _paused ? 'Resume' : 'Pause',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.navy,
+          const SizedBox(height: 6),
+          Text(
+            _statusLine,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _powerButton(
+                  label: 'START',
+                  icon: Icons.power_settings_new,
+                  color: AppColors.green,
+                  active: !_powerOn,
+                  onTap: () => _setPower(true),
                 ),
               ),
-            ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _powerButton(
+                  label: 'STOP',
+                  icon: Icons.stop_circle_outlined,
+                  color: const Color(0xFFD12B2B),
+                  active: _powerOn,
+                  onTap: () => _setPower(false),
+                ),
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+
+  /// A START/STOP power button. [active] highlights the one that advances the
+  /// state (START when off, STOP when on); the other shows as a muted,
+  /// already-applied state.
+  Widget _powerButton({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: active ? onTap : null,
+      child: Container(
+        height: 52,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? color : Colors.white.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(14),
+          border: active
+              ? null
+              : Border.all(color: Colors.white.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: active ? Colors.white : Colors.white54,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: active ? Colors.white : Colors.white54,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildSpeedCard() {
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Speed',
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.navy,
+    final enabled = _speedEnabled;
+    return Opacity(
+      opacity: enabled ? 1 : 0.5,
+      child: _card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Speed',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.navy,
+                  ),
                 ),
-              ),
-              Text(
-                '${_speed.toStringAsFixed(2)} m/s',
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.green,
+                Text(
+                  enabled ? '${_speedPercent.round()}%' : '—',
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.green,
+                  ),
                 ),
+              ],
+            ),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: AppColors.darkGreen,
+                inactiveTrackColor: const Color(0xFFDDE2DD),
+                thumbColor: AppColors.darkGreen,
+                overlayColor: AppColors.green.withValues(alpha: 0.15),
+                trackHeight: 5,
               ),
-            ],
-          ),
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              activeTrackColor: AppColors.darkGreen,
-              inactiveTrackColor: const Color(0xFFDDE2DD),
-              thumbColor: AppColors.darkGreen,
-              overlayColor: AppColors.green.withValues(alpha: 0.15),
-              trackHeight: 5,
+              child: Slider(
+                min: 0,
+                max: 100,
+                value: _speedPercent,
+                onChanged: enabled ? _onSpeedChanged : null,
+                onChangeEnd: enabled ? _onSpeedChangeEnd : null,
+              ),
             ),
-            child: Slider(
-              min: 0.2,
-              max: 1.2,
-              value: _speed,
-              onChanged: _onSpeedChanged,
-              onChangeEnd: _onSpeedChangeEnd,
+            Row(
+              children: [
+                _segment('Eco', 0, enabled),
+                const SizedBox(width: 10),
+                _segment('Normal', 1, enabled),
+                const SizedBox(width: 10),
+                _segment('Max', 2, enabled),
+              ],
             ),
-          ),
-          Row(
-            children: [
-              _segment('Eco', 0),
-              const SizedBox(width: 10),
-              _segment('Normal', 1),
-              const SizedBox(width: 10),
-              _segment('Max', 2),
-            ],
-          ),
-        ],
+            const SizedBox(height: 10),
+            Text(
+              enabled
+                  ? (_speedSelected
+                      ? 'Motors running at ${_speedPercent.round()}%.'
+                      : 'Select a speed to start the motors.')
+                  : 'Press START to enable speed control.',
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.3,
+                color: AppColors.body,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _segment(String label, int mode) {
+  Widget _segment(String label, int mode, bool enabled) {
     final selected = _speedMode == mode;
     return Expanded(
       child: GestureDetector(
-        onTap: () => _setMode(mode),
+        onTap: enabled ? () => _setMode(mode) : null,
         child: Container(
           height: 46,
           alignment: Alignment.center,
@@ -580,11 +690,17 @@ class _RobotControlPageState extends State<RobotControlPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _obstacleOn ? 'Path clear' : 'Detection off',
-                    style: const TextStyle(
+                    !_obstacleOn
+                        ? 'Detection off'
+                        : (_t.obstacleDetected ? 'Obstacle detected' : 'Path clear'),
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.green,
+                      color: !_obstacleOn
+                          ? AppColors.body
+                          : (_t.obstacleDetected
+                              ? const Color(0xFFD12B2B)
+                              : AppColors.green),
                     ),
                   ),
                 ],

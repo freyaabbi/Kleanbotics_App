@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_bluetooth_serial_plus/flutter_bluetooth_serial_plus.dart';
 
 import 'app_colors.dart';
 import 'data/app_database.dart';
 import 'data/models.dart';
 import 'data/robot_connection.dart';
+import 'data/session.dart';
+import 'logout_button.dart';
+import 'main.dart' show LandingPage;
 import 'solar_farm_setup_page.dart';
 
 /// A device as seen by the live scan: name, MAC, latest signal and whether the
@@ -52,8 +54,8 @@ class _BluetoothPageState extends State<BluetoothPage> {
   final _service = RobotConnection.instance;
 
   final Map<String, _Found> _devices = {};
-  StreamSubscription<BluetoothDiscoveryResult>? _scanSub;
-  StreamSubscription<BluetoothState>? _adapterSub;
+  StreamSubscription<RobotDevice>? _scanSub;
+  StreamSubscription<bool>? _adapterSub;
 
   bool _adapterOn = false;
   bool _scanning = false;
@@ -64,10 +66,13 @@ class _BluetoothPageState extends State<BluetoothPage> {
   @override
   void initState() {
     super.initState();
-    _adapterSub = _service.onAdapterStateChanged().listen((state) {
+    // This is the authed "home" screen — mark it so a reload returns here when
+    // the user hasn't drilled into setup/control.
+    Session.instance.saveRoute(AppRoute.home);
+    _adapterSub = _service.onAdapterStateChanged().listen((on) {
       if (!mounted) return;
-      setState(() => _adapterOn = state.isEnabled);
-      if (state.isEnabled && _devices.isEmpty && !_scanning) {
+      setState(() => _adapterOn = on);
+      if (on && _devices.isEmpty && !_scanning) {
         _startScan();
       }
     });
@@ -125,23 +130,21 @@ class _BluetoothPageState extends State<BluetoothPage> {
     _scanSub = _service.scan().listen(
       (result) {
         if (!mounted) return;
-        final addr = result.device.address;
+        final addr = result.address;
         setState(() {
           final existing = _devices[addr];
           if (existing == null) {
             _devices[addr] = _Found(
               address: addr,
-              name: result.device.name,
+              name: result.name,
               rssi: result.rssi,
-              bonded: result.device.isBonded,
+              bonded: result.bonded,
             );
           } else {
-            existing
-              ..rssi = result.rssi
-              ..bonded = result.device.isBonded;
-            if (result.device.name != null &&
-                result.device.name!.trim().isNotEmpty) {
-              existing.name = result.device.name;
+            existing.rssi = result.rssi;
+            if (result.bonded) existing.bonded = true;
+            if (result.name != null && result.name!.trim().isNotEmpty) {
+              existing.name = result.name;
             }
           }
         });
@@ -214,6 +217,11 @@ class _BluetoothPageState extends State<BluetoothPage> {
     if (device == null) return;
 
     setState(() => _connecting = true);
+    // Fully tear down the live scan before connecting — leaving discovery
+    // running (or its stream subscribed) makes the RFCOMM socket fail with
+    // "read ret: -1". The service then waits for the radio to leave discovery.
+    await _scanSub?.cancel();
+    _scanSub = null;
     await _service.stopScan();
     setState(() => _scanning = false);
 
@@ -226,13 +234,21 @@ class _BluetoothPageState extends State<BluetoothPage> {
         SnackBar(
           behavior: SnackBarBehavior.floating,
           backgroundColor: const Color(0xFFD12B2B),
-          content: Text('Could not connect to ${device.label}. '
-              'Make sure the robot is on and in range.'),
+          duration: const Duration(seconds: 20),
+          content: Text(_service.lastError ??
+              'Could not connect to ${device.label}. '
+                  'Make sure the robot is on and in range.'),
         ),
       );
       return;
     }
 
+    await Session.instance.saveRoute(
+      AppRoute.setup,
+      robotName: device.label,
+      robotAddress: addr,
+    );
+    if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SolarFarmSetupPage(
@@ -240,6 +256,16 @@ class _BluetoothPageState extends State<BluetoothPage> {
           deviceAddress: addr,
         ),
       ),
+    );
+  }
+
+  Future<void> _logout() async {
+    await _service.disconnect();
+    await Session.instance.logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LandingPage()),
+      (route) => false,
     );
   }
 
@@ -260,7 +286,8 @@ class _BluetoothPageState extends State<BluetoothPage> {
               Text(
                 _adapterOn
                     ? 'Stand within 10 m of the robot. Pair it in your phone '
-                        'settings first if it asks for a PIN (default 1234).'
+                        'settings first if it asks for a PIN (default 1234). '
+                        '[build 8 · BLE]'
                     : 'Turn on Bluetooth to scan for nearby robots.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
@@ -296,28 +323,37 @@ class _BluetoothPageState extends State<BluetoothPage> {
             color: AppColors.navy,
           ),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: on ? AppColors.pillGreenBg : const Color(0xFFF0E7E7),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.circle,
-                  size: 8, color: on ? AppColors.green : const Color(0xFFD12B2B)),
-              const SizedBox(width: 6),
-              Text(
-                on ? 'Bluetooth on' : 'Bluetooth off',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: on ? AppColors.darkGreen : const Color(0xFFB03030),
-                ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: on ? AppColors.pillGreenBg : const Color(0xFFF0E7E7),
+                borderRadius: BorderRadius.circular(20),
               ),
-            ],
-          ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.circle,
+                      size: 8,
+                      color: on ? AppColors.green : const Color(0xFFD12B2B)),
+                  const SizedBox(width: 6),
+                  Text(
+                    on ? 'Bluetooth on' : 'Bluetooth off',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color:
+                          on ? AppColors.darkGreen : const Color(0xFFB03030),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            LogoutButton(onLogout: _logout),
+          ],
         ),
       ],
     );

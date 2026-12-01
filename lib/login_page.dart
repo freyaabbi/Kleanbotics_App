@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'app_colors.dart';
-import 'otp_page.dart';
+import 'bluetooth_page.dart';
+import 'data/session.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -12,21 +12,44 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final _phoneController = TextEditingController();
+  final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
+  bool _obscure = true;
+  bool _busy = false;
+  String? _error;
 
   @override
   void dispose() {
-    _phoneController.dispose();
+    _usernameController.dispose();
+    _passwordController.dispose();
     super.dispose();
   }
 
-  void _sendOtp() {
-    // Demo mode: accept any number, no validation.
+  Future<void> _login() async {
     FocusScope.of(context).unfocus();
-    final digits = _phoneController.text.trim();
-    final phone = digits.isEmpty ? '+91 98765 43210' : '+91 $digits';
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => OtpPage(phone: phone)),
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final err = await Session.instance.login(
+      _usernameController.text,
+      _passwordController.text,
+    );
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _busy = false;
+        _error = err;
+      });
+      return;
+    }
+    // Land on the connect-robot screen and remember it as the session's place.
+    // Clear the landing/login stack so Back doesn't return to it while authed.
+    await Session.instance.saveRoute(AppRoute.home);
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const BluetoothPage()),
+      (route) => false,
     );
   }
 
@@ -46,32 +69,64 @@ class _LoginPageState extends State<LoginPage> {
               _buildTitle(),
               const SizedBox(height: 8),
               const Text(
-                "We'll send a one-time code to verify it's you.",
+                'Enter your username and password to continue.',
                 style: TextStyle(fontSize: 16, color: AppColors.body),
               ),
               const SizedBox(height: 28),
-              const Text(
-                'Mobile number',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.navy,
+              const _FieldLabel('Username'),
+              const SizedBox(height: 10),
+              _buildField(
+                controller: _usernameController,
+                hint: 'e.g. operator1',
+                icon: Icons.person_outline,
+                onSubmitted: (_) => _login(),
+              ),
+              const SizedBox(height: 18),
+              const _FieldLabel('Password'),
+              const SizedBox(height: 10),
+              _buildField(
+                controller: _passwordController,
+                hint: 'Your password',
+                icon: Icons.lock_outline,
+                obscure: _obscure,
+                onSubmitted: (_) => _login(),
+                suffix: IconButton(
+                  icon: Icon(
+                    _obscure ? Icons.visibility_off : Icons.visibility,
+                    color: AppColors.body,
+                  ),
+                  onPressed: () => setState(() => _obscure = !_obscure),
                 ),
               ),
-              const SizedBox(height: 10),
-              _buildPhoneRow(),
-              const SizedBox(height: 20),
-              const _OrDivider(),
-              const SizedBox(height: 20),
-              const _EmailButton(),
+              if (_error != null) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const Icon(Icons.error_outline,
+                        size: 18, color: Color(0xFFB03030)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFB03030),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const Spacer(),
               const Text(
+                'New here? Your account is created the first time you log in. '
                 'By continuing you agree to the Terms & Privacy Policy.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, color: AppColors.body),
               ),
               const SizedBox(height: 14),
-              _SendOtpButton(onPressed: _sendOtp),
+              _LoginButton(busy: _busy, onPressed: _busy ? null : _login),
             ],
           ),
         ),
@@ -121,64 +176,57 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  Widget _buildPhoneRow() {
-    return Row(
-      children: [
-        Container(
-          height: 60,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.fieldBorder),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: const [
-              Text(
-                '+91',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.navy,
-                ),
-              ),
-              SizedBox(width: 4),
-              Icon(Icons.arrow_drop_down, color: AppColors.navy),
-            ],
-          ),
+  Widget _buildField({
+    required TextEditingController controller,
+    required String hint,
+    required IconData icon,
+    bool obscure = false,
+    Widget? suffix,
+    ValueChanged<String>? onSubmitted,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.fieldBorder),
+      ),
+      child: TextField(
+        controller: controller,
+        obscureText: obscure,
+        textInputAction: TextInputAction.done,
+        onSubmitted: onSubmitted,
+        style: const TextStyle(
+          fontSize: 17,
+          color: AppColors.navy,
+          fontWeight: FontWeight.w500,
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Container(
-            height: 60,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.fieldBorder),
-            ),
-            alignment: Alignment.center,
-            child: TextField(
-              controller: _phoneController,
-              keyboardType: TextInputType.phone,
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9 ]')),
-              ],
-              style: const TextStyle(
-                fontSize: 17,
-                color: AppColors.navy,
-                fontWeight: FontWeight.w500,
-              ),
-              decoration: const InputDecoration(
-                hintText: '98765 43210',
-                hintStyle: TextStyle(color: Color(0xFF9AA4A0)),
-                border: InputBorder.none,
-                contentPadding: EdgeInsets.symmetric(horizontal: 16),
-              ),
-            ),
-          ),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: const TextStyle(color: Color(0xFF9AA4A0)),
+          prefixIcon: Icon(icon, color: AppColors.green),
+          suffixIcon: suffix,
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(vertical: 18),
         ),
-      ],
+      ),
+    );
+  }
+}
+
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+        color: AppColors.navy,
+      ),
     );
   }
 }
@@ -207,62 +255,11 @@ class _BackButton extends StatelessWidget {
   }
 }
 
-class _OrDivider extends StatelessWidget {
-  const _OrDivider();
+class _LoginButton extends StatelessWidget {
+  const _LoginButton({required this.busy, required this.onPressed});
 
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: const [
-        Expanded(child: Divider(color: AppColors.fieldBorder, thickness: 1)),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: 14),
-          child: Text(
-            'OR',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: AppColors.body,
-            ),
-          ),
-        ),
-        Expanded(child: Divider(color: AppColors.fieldBorder, thickness: 1)),
-      ],
-    );
-  }
-}
-
-class _EmailButton extends StatelessWidget {
-  const _EmailButton();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      height: 60,
-      child: OutlinedButton(
-        onPressed: () {},
-        style: OutlinedButton.styleFrom(
-          backgroundColor: Colors.white,
-          foregroundColor: AppColors.navy,
-          side: const BorderSide(color: AppColors.fieldBorder),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-        child: const Text(
-          'Continue with email',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-        ),
-      ),
-    );
-  }
-}
-
-class _SendOtpButton extends StatelessWidget {
-  const _SendOtpButton({required this.onPressed});
-
-  final VoidCallback onPressed;
+  final bool busy;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -274,15 +271,26 @@ class _SendOtpButton extends StatelessWidget {
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.darkGreen,
           foregroundColor: Colors.white,
+          disabledBackgroundColor: const Color(0xFF9DBFA8),
+          disabledForegroundColor: Colors.white,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
         ),
-        child: const Text(
-          'Send OTP  →',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-        ),
+        child: busy
+            ? const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              )
+            : const Text(
+                'Log in  →',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
       ),
     );
   }

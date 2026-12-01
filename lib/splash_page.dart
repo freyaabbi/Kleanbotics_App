@@ -4,7 +4,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'bluetooth_page.dart';
+import 'data/session.dart';
 import 'main.dart' show LandingPage;
+import 'robot_control_page.dart';
+import 'solar_farm_setup_page.dart';
 
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
@@ -25,6 +29,15 @@ class _SplashPageState extends State<SplashPage>
       vsync: this,
       duration: const Duration(milliseconds: 5000),
     )..forward();
+    // A returning, still-logged-in user is carried straight back to where they
+    // were once the splash finishes — no need to tap through the landing page.
+    _c.addStatusListener((status) {
+      if (status == AnimationStatus.completed &&
+          mounted &&
+          Session.instance.isLoggedIn) {
+        _enter();
+      }
+    });
   }
 
   @override
@@ -36,10 +49,48 @@ class _SplashPageState extends State<SplashPage>
   double _seg(double t, double start, double end) =>
       ((t - start) / (end - start)).clamp(0.0, 1.0);
 
-  void _getStarted() {
-    Navigator.of(
-      context,
-    ).pushReplacement(MaterialPageRoute(builder: (_) => const LandingPage()));
+  void _getStarted() => _enter();
+
+  /// Routes out of the splash: restore the saved screen for a logged-in user,
+  /// otherwise start the landing → login flow.
+  void _enter() {
+    final session = Session.instance;
+    final nav = Navigator.of(context);
+    if (!session.isLoggedIn) {
+      nav.pushReplacement(
+        MaterialPageRoute(builder: (_) => const LandingPage()),
+      );
+      return;
+    }
+
+    // Base authed screen, then re-push any deeper screen the user had open.
+    nav.pushReplacement(
+      MaterialPageRoute(builder: (_) => const BluetoothPage()),
+    );
+    final name = session.robotName;
+    final addr = session.robotAddress;
+    switch (session.route) {
+      case AppRoute.setup:
+        if (name != null) {
+          nav.push(MaterialPageRoute(
+            builder: (_) => SolarFarmSetupPage(
+              robotName: name,
+              deviceAddress: addr,
+            ),
+          ));
+        }
+      case AppRoute.control:
+        if (name != null) {
+          nav.push(MaterialPageRoute(
+            builder: (_) => RobotControlPage(
+              robotName: name,
+              deviceAddress: addr,
+            ),
+          ));
+        }
+      case AppRoute.home:
+        break;
+    }
   }
 
   @override

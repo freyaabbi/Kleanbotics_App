@@ -38,7 +38,21 @@ dependencies:
   # Local SQLite database + path helpers for on-device persistence.
   sqflite: ^2.4.1
   path: ^1.9.0
-  flutter_bluetooth_serial_plus: ^0.5.7
+
+  # Cross-platform key/value store for the login session and last-route state.
+  # Backed by localStorage on web (where sqflite has no backend) and native
+  # prefs on Android, so sessions survive app restarts *and* web reloads.
+  shared_preferences: ^2.3.0
+
+  # sha256 for hashing stored passwords instead of persisting them in plaintext.
+  crypto: ^3.0.0
+
+  # BLE (GATT) transport to the robot. The module is labelled "HC-05" but is a
+  # BLE serial module (HM-10/AT-09 class), NOT Bluetooth Classic SPP — so we use
+  # flutter_blue_plus, not flutter_bluetooth_serial. permission_handler drives
+  # the Android 12+ BLUETOOTH_SCAN / BLUETOOTH_CONNECT runtime prompts.
+  flutter_blue_plus: ^1.35.5
+  permission_handler: ^11.4.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

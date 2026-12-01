@@ -1,16 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Bluetooth Classic (HC-05 / SPP). Legacy perms for API <= 30. -->
+    <!-- BLE (the robot module is BLE, not Classic SPP). Legacy perms for API <= 30. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <!-- Classic device discovery needs location on API <= 30. -->
+    <!-- BLE scanning needs location on API <= 30. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <!-- API 31+ runtime Bluetooth permissions. neverForLocation: we don't derive
          physical location from the scan, we only talk to our own robot. -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- Robot comms require a Bluetooth radio. -->
-    <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
+    <!-- Robot comms require Bluetooth Low Energy. -->
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
     <application
         android:label="kleanbotics"

@@ -44,11 +44,16 @@ The robot is an **STM32** bridged to the phone by an **HC-05** Bluetooth module.
 ## App flow
 
 ```
-Splash → Login → OTP → Connect robot (scan) → Solar farm setup → Robot control → Performance
+Splash → Login (username/password) → Connect robot (scan) → Solar farm setup → Robot control → Performance
 ```
 
 The connected device's MAC is carried from the scan screen through to the
 control screen so the whole journey drives one open serial link.
+
+Login uses a local username/password (accounts are created on first use). The
+session and the last screen are persisted with `shared_preferences`, so an app
+restart or web reload keeps the user logged in and reopens where they were,
+until they explicitly log out.
 
 ## Hardware & connectivity
 
@@ -73,6 +78,9 @@ package (the original `flutter_bluetooth_serial` is unmaintained and does not
 build on modern Android Gradle Plugin versions).
 
 ---
+
+
+
 
 ## Firmware protocol (the contract)
 
@@ -188,7 +196,8 @@ Bluetooth if it's off.
 lib/
 ├── main.dart                     App entry + landing page
 ├── splash_page.dart              Splash
-├── login_page.dart / otp_page.dart   Auth flow
+├── login_page.dart              Username/password auth
+├── logout_button.dart           Shared logout control
 ├── bluetooth_page.dart           Live device scan + connect
 ├── solar_farm_setup_page.dart    Farm configuration
 ├── robot_control_page.dart       Real-time control + telemetry
@@ -196,6 +205,7 @@ lib/
 ├── app_colors.dart               Shared palette
 └── data/
     ├── robot_connection.dart     ★ Bluetooth/SPP service + protocol
+    ├── session.dart             Login session + page-state persistence
     ├── app_database.dart         SQLite persistence
     └── models.dart               Data models
 ```

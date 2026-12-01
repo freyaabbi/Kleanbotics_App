@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'data/app_database.dart';
 import 'data/models.dart';
+import 'data/session.dart';
 import 'robot_control_page.dart';
 
 /// Captured after the robot scan: the operator describes the solar farm so the
@@ -130,6 +131,11 @@ class _SolarFarmSetupPageState extends State<SolarFarmSetupPage> {
     } catch (e) {
       debugPrint('insertFarmSetup failed: $e');
     }
+    await Session.instance.saveRoute(
+      AppRoute.control,
+      robotName: widget.robotName,
+      robotAddress: widget.deviceAddress,
+    );
     if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(
