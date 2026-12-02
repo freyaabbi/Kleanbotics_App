@@ -539,13 +539,15 @@ class _RobotControlPageState extends State<RobotControlPage> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          _arrow(Icons.arrow_drop_up, 'FORWARD', primary: true),
+          _arrow(Icons.arrow_drop_up, 'FORWARD'),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               _arrow(Icons.arrow_left, 'LEFT'),
               const SizedBox(width: 8),
-              _stopButton(),
+              // Empty hub where the STOP button used to be — power off lives in
+              // the top STOP button now, so the pad is purely for steering.
+              const SizedBox(width: 52, height: 52),
               const SizedBox(width: 8),
               _arrow(Icons.arrow_right, 'RIGHT'),
             ],
@@ -556,7 +558,9 @@ class _RobotControlPageState extends State<RobotControlPage> {
     );
   }
 
-  Widget _arrow(IconData icon, String dir, {bool primary = false}) {
+  Widget _arrow(IconData icon, String dir) {
+    // Highlight whichever direction is currently commanded, not always FORWARD.
+    final selected = _direction == dir;
     return Padding(
       padding: const EdgeInsets.all(4),
       child: GestureDetector(
@@ -565,36 +569,13 @@ class _RobotControlPageState extends State<RobotControlPage> {
           width: 52,
           height: 52,
           decoration: BoxDecoration(
-            color: primary ? AppColors.darkGreen : const Color(0xFFF1F3F1),
+            color: selected ? AppColors.darkGreen : const Color(0xFFF1F3F1),
             borderRadius: BorderRadius.circular(14),
           ),
           child: Icon(
             icon,
             size: 34,
-            color: primary ? Colors.white : AppColors.darkGreen,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _stopButton() {
-    return GestureDetector(
-      onTap: () => _setDirection('STOP'),
-      child: Container(
-        width: 56,
-        height: 56,
-        decoration: const BoxDecoration(
-          color: Color(0xFFD12B2B),
-          shape: BoxShape.circle,
-        ),
-        alignment: Alignment.center,
-        child: const Text(
-          'STOP',
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w800,
-            color: Colors.white,
+            color: selected ? Colors.white : AppColors.darkGreen,
           ),
         ),
       ),
